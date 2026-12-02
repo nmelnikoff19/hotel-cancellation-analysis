@@ -13,7 +13,7 @@ If GitHub displays the HTML source instead of the rendered report, download the 
 ## Reproduce the Analysis
 
 1. Download or clone this repository.
-2. Open [Hotel_Cancellation_Analysis.Rmd](./Final STAT 796 Grad Project.Rmd) in RStudio.
+2. Open [Hotel_Cancellation_Analysis.Rmd](./Final-STAT-796-Grad-Project.Rmd) in RStudio.
 3. Install the required R packages if needed:
 
    ```r
