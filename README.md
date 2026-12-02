@@ -6,7 +6,7 @@ Hotels face uncertainty when reservations are canceled, making staffing, room av
 
 ## Full Report
 
-[View the full HTML report](./Final-STAT-796-Grad-Project.html)
+[View the Full Statistical Report](https://nmelnikoff19.github.io/hotel-cancellation-analysis/Final-STAT-796-Grad-Project.html)
 
 If GitHub displays the HTML source instead of the rendered report, download the HTML file and open it in a web browser.
 
