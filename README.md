@@ -6,7 +6,7 @@ Hotels can reduce uncertainty about room availability by identifying reservation
 
 ## Full report
 
-[View the rendered HTML report](Hotel_Cancellation_Analysis.html) (download and open in a browser if GitHub displays the HTML source).
+[View the rendered HTML report](Final STAT 796 Grad Project.html) (download and open in a browser if GitHub displays the HTML source).
 
 ## Reproduce the analysis
 
