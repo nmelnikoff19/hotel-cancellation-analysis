@@ -1,0 +1,722 @@
+---
+title: "Predicting Hotel Booking Cancellations"
+author: "Nate Melnikoff | STAT 796"
+date: "December 4, 2026"
+output:
+  html_document:
+    theme: readable
+    self_contained: true
+    toc: false
+---
+
+<style>
+body {font-size: 14px; line-height: 1.38; color: #222;}
+.main-container {max-width: 850px;}
+h1 {font-size: 25px;} h2 {font-size: 19px; margin-top: 12px;}
+.table {font-size: 12px; margin-bottom: 8px;} .table td,.table th {padding: 3px 6px !important;}
+@media print {
+ @page {size: letter; margin: 0.55in 0.65in;}
+ body {font-size: 10pt; line-height: 1.25;}
+ .main-container {width: 100%; max-width: none; padding: 0;}
+ .page-break {break-before: page; page-break-before: always;}
+ h2 {font-size: 15pt;} h1 {font-size: 21pt;}
+ table, img {break-inside: avoid; page-break-inside: avoid;}
+ a[href]:after {content: none !important;}
+}
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=FALSE, message=FALSE, warning=FALSE, fig.align="center", dpi=120)
+```
+
+```{r analysis, include=FALSE}
+library(tidyverse)
+
+hotels <- read_csv(
+  "https://raw.githubusercontent.com/rfordatascience/tidytuesday/master/data/2020/2020-02-11/hotels.csv")
+
+raw_n <- nrow(hotels)
+raw_n
+colSums(is.na(hotels))
+
+hotels_clean <- hotels |>
+  filter(
+    !is.na(children),
+    adults + children + babies > 0
+  ) |>
+  select(
+    -reservation_status,
+    -reservation_status_date,
+    -assigned_room_type,
+    -booking_changes,
+    -days_in_waiting_list
+  )
+
+hotels_clean <- hotels_clean |>
+  mutate(
+    total_nights = stays_in_weekend_nights +
+                   stays_in_week_nights,
+
+    total_guests = adults + children + babies,
+
+    has_children = if_else(
+      children + babies > 0, 1, 0
+    ),
+
+    has_agent = if_else(is.na(agent) | agent == "NULL", 0, 1),
+
+    has_company = if_else(is.na(company) | company == "NULL", 0, 1),
+
+    prior_cancellation = if_else(
+      previous_cancellations > 0, 1, 0
+    ),
+
+    country_group = case_when(
+      is.na(country) | country == "NULL" ~ "Unknown",
+      country == "PRT" ~ "Domestic",
+      TRUE ~ "International"
+    ),
+
+    arrival_season = case_when(
+      arrival_date_month %in%
+        c("December", "January", "February") ~ "Winter",
+
+      arrival_date_month %in%
+        c("March", "April", "May") ~ "Spring",
+
+      arrival_date_month %in%
+        c("June", "July", "August") ~ "Summer",
+
+      TRUE ~ "Fall"
+    ),
+
+    unusual_adr = if_else(
+      adr < 0 | adr == 5400, 1, 0
+    )
+  )
+
+hotels_clean <- hotels_clean |>
+  mutate(
+    across(
+      c(
+        hotel,
+        arrival_date_month,
+        arrival_season,
+        meal,
+        market_segment,
+        distribution_channel,
+        reserved_room_type,
+        deposit_type,
+        customer_type,
+        country_group,
+        is_repeated_guest,
+        has_children,
+        has_agent,
+        has_company,
+        prior_cancellation
+      ),
+      as.factor
+    )
+  )
+
+# Check the missing-value representation before interpreting results.
+stopifnot(!anyNA(hotels_clean$has_agent),
+          !anyNA(hotels_clean$has_company))
+dim(hotels_clean)
+raw_n - nrow(hotels_clean)
+hotels_clean |> count(is_canceled) |> mutate(proportion = n / sum(n))
+
+set.seed(543)
+
+hotels_split <- hotels_clean |>
+  group_by(across(everything())) |>
+  mutate(record_group = cur_group_id()) |>
+  ungroup()
+
+group_ids <- unique(hotels_split$record_group)
+
+train_ids <- sample(
+  group_ids,
+  size = floor(0.80 * length(group_ids))
+)
+
+hotels_train <- hotels_split |>
+  filter(record_group %in% train_ids)
+
+hotels_test <- hotels_split |>
+  filter(!record_group %in% train_ids)
+
+bind_rows(
+  hotels_train |> mutate(dataset = "Training"),
+  hotels_test |> mutate(dataset = "Testing")
+) |>
+  group_by(dataset) |>
+  summarise(
+    observations = n(),
+    cancellations = sum(is_canceled),
+    cancellation_rate = mean(is_canceled),
+    proportion = n() / nrow(hotels_clean)
+  )
+
+stopifnot(length(intersect(
+  hotels_train$record_group,
+  hotels_test$record_group
+)) == 0)
+
+predictors <- c("hotel", "country_group", "market_segment",
+                "prior_cancellation", "is_repeated_guest")
+category_summary <- map_dfr(predictors, function(var) {
+  hotels_train |>
+    group_by(level = as.character(.data[[var]])) |>
+    summarise(n = n(), cancellations = sum(is_canceled),
+              cancellation_rate = mean(is_canceled), .groups = "drop") |>
+    mutate(predictor = var, .before = 1)
+})
+category_summary
+hotels_train |>
+  group_by(is_canceled) |>
+  summarise(
+    mean_lead_time = mean(lead_time),
+    median_lead_time = median(lead_time),
+    sd_lead_time = sd(lead_time),
+    mean_nights = mean(total_nights),
+    median_nights = median(total_nights),
+    mean_guests = mean(total_guests)
+  )
+
+chi_results <- map_dfr(predictors, function(var) {
+
+  tab <- table(
+    hotels_train[[var]],
+    hotels_train$is_canceled
+  )
+
+  test <- chisq.test(tab, correct = FALSE)
+
+  tibble(
+    predictor = var,
+    chi_square = unname(test$statistic),
+    df = unname(test$parameter),
+    p_value = test$p.value,
+    min_expected = min(test$expected),
+    cramers_v = sqrt(
+      unname(test$statistic) /
+        (sum(tab) * min(nrow(tab) - 1, ncol(tab) - 1))
+    )
+  )
+})
+
+chi_results |>
+  arrange(desc(cramers_v))
+
+calculate_or <- function(data, variable,
+                         comparison, reference) {
+
+  tab <- table(
+    data[[variable]],
+    data$is_canceled
+  )
+
+  a <- tab[comparison, "1"]
+  b <- tab[comparison, "0"]
+  c <- tab[reference, "1"]
+  d <- tab[reference, "0"]
+
+  OR <- (a * d) / (b * c)
+
+  SE <- sqrt(1/a + 1/b + 1/c + 1/d)
+
+  tibble(
+    predictor = variable,
+    comparison = comparison,
+    reference = reference,
+    odds_ratio = OR,
+    lower_95 = exp(log(OR) - 1.96 * SE),
+    upper_95 = exp(log(OR) + 1.96 * SE)
+  )
+}
+
+or_results <- bind_rows(
+
+  calculate_or(
+    hotels_train, "hotel",
+    "City Hotel", "Resort Hotel"
+  ),
+
+  calculate_or(
+    hotels_train, "country_group",
+    "Domestic", "International"
+  ),
+
+  calculate_or(
+    hotels_train, "prior_cancellation",
+    "1", "0"
+  ),
+
+  calculate_or(
+    hotels_train, "is_repeated_guest",
+    "1", "0"
+  ),
+
+  calculate_or(
+    hotels_train, "market_segment",
+    "Groups", "Direct"
+  )
+)
+
+or_results
+
+# Assess redundancy and potential interactions.
+ table(hotels_train$market_segment, hotels_train$distribution_channel)
+hotels_train |>
+  group_by(hotel, country_group) |>
+  summarise(
+    n = n(),
+    cancellations = sum(is_canceled),
+    cancellation_rate = mean(is_canceled),
+    .groups = "drop"
+  )
+
+hotels_train |>
+  group_by(is_repeated_guest, prior_cancellation) |>
+  summarise(n = n(), cancellations = sum(is_canceled),
+            cancellation_rate = mean(is_canceled), .groups = "drop")
+
+lead_summary <- hotels_train |>
+  mutate(
+    lead_group = cut(
+      lead_time,
+      breaks = c(
+        -1, 7, 14, 30, 60,
+        90, 180, 365, Inf
+      ),
+      labels = c(
+        "0-7", "8-14", "15-30",
+        "31-60", "61-90", "91-180",
+        "181-365", "366+"
+      )
+    )
+  ) |>
+  group_by(lead_group) |>
+  summarise(
+    n = n(),
+    cancellations = sum(is_canceled),
+    cancellation_rate = mean(is_canceled),
+    .groups = "drop"
+  )
+
+lead_summary
+
+lead_plot <- ggplot(
+  lead_summary,
+  aes(
+    x = lead_group,
+    y = cancellation_rate,
+    group = 1
+  )
+) +
+  geom_line(color = "steelblue") +
+  geom_point(size = 3, color = "steelblue") +
+  scale_y_continuous(
+    labels = scales::percent_format()
+  ) +
+  labs(
+    title = "Cancellation Rate by Booking Lead Time",
+    x = "Lead Time (Days)",
+    y = "Cancellation Rate"
+  ) +
+  theme_minimal()
+
+hotels_train <- hotels_train |>
+  mutate(
+    hotel = relevel(hotel, ref = "Resort Hotel"),
+    country_group = relevel(
+      country_group, ref = "International"
+    ),
+    market_segment = relevel(
+      market_segment, ref = "Direct"
+    ),
+    arrival_season = relevel(
+      arrival_season, ref = "Summer"
+    )
+  )
+
+m0 <- glm(
+  is_canceled ~ 1,
+  family = binomial(link = "logit"),
+  data = hotels_train
+)
+
+m2 <- glm(
+  is_canceled ~ hotel +
+    lead_time +
+    country_group +
+    market_segment +
+    prior_cancellation +
+    is_repeated_guest,
+  family = binomial(link = "logit"),
+  data = hotels_train
+)
+
+m3 <- glm(
+  is_canceled ~ hotel +
+    lead_time +
+    country_group +
+    market_segment +
+    prior_cancellation +
+    is_repeated_guest +
+    total_nights +
+    total_guests +
+    has_children +
+    has_agent +
+    has_company +
+    arrival_season +
+    meal +
+    reserved_room_type +
+    customer_type +
+    previous_bookings_not_canceled,
+  family = binomial(link = "logit"),
+  data = hotels_train
+)
+
+# The expanded additive model excludes distribution channel because
+# of its overlap with market segment in the earlier exploration.
+m4_spline <- update(m3, . ~ . - lead_time + splines::ns(lead_time, df = 4))
+m6_spline_full <- update(m4_spline, . ~ . + hotel:country_group +
+                          prior_cancellation:is_repeated_guest)
+m_reduced <- update(m6_spline_full, . ~ . - has_agent - has_children - reserved_room_type)
+
+compare_models <- function(models) {
+
+  tibble(
+    model = names(models),
+
+    parameters = sapply(
+      models,
+      function(x) attr(logLik(x), "df")
+    ),
+
+    deviance = sapply(models, deviance),
+
+    AIC = sapply(models, AIC),
+
+    BIC = sapply(models, BIC),
+
+    converged = sapply(
+      models,
+      function(x) x$converged
+    )
+  ) |>
+    arrange(AIC) |>
+    mutate(
+      delta_AIC = AIC - min(AIC),
+      delta_BIC = BIC - min(BIC)
+    )
+}
+
+models <- list(Baseline = m0, Basic = m2, Additive = m3,
+               Spline = m4_spline, Interactions = m6_spline_full,
+               Reduced = m_reduced)
+stopifnot(all(vapply(models, function(m) m$converged &&
+                       !anyNA(coef(m)) && nobs(m) == nrow(hotels_train), logical(1))))
+model_comparison <- compare_models(models)
+model_comparison
+anova(m0, m2, m3, m4_spline, m6_spline_full, test = "Chisq")
+anova(m_reduced, m6_spline_full, test = "Chisq")
+# Select between the two final candidates using training BIC only.
+m_final <- if (BIC(m_reduced) < BIC(m6_spline_full)) m_reduced else m6_spline_full
+formula(m_final)
+
+coefficient_table <- tibble(term = names(coef(m_final)),
+                            estimate = unname(coef(m_final)),
+                            se = sqrt(diag(vcov(m_final)))) |>
+  mutate(odds_ratio = exp(estimate), lower_95 = exp(estimate - 1.96 * se),
+         upper_95 = exp(estimate + 1.96 * se))
+coefficient_table
+# Interaction coefficients must be interpreted jointly with main effects.
+# Spline coefficients are not individual per-day odds ratios.
+
+hotels_test <- hotels_test |>
+  mutate(
+    prob_baseline = predict(
+      m0, newdata = hotels_test, type = "response"
+    ),
+    prob_basic = predict(
+      m2, newdata = hotels_test, type = "response"
+    ),
+    prob_final = predict(
+      m_final, newdata = hotels_test, type = "response"
+    )
+  )
+
+# install.packages("pROC")
+library(pROC)
+
+evaluate_model <- function(actual, predicted) {
+
+  p <- pmin(pmax(predicted, 1e-15), 1 - 1e-15)
+
+  tibble(
+    AUC = as.numeric(
+      auc(roc(actual, predicted,
+              levels = c(0, 1),
+              direction = "<",
+              quiet = TRUE))
+    ),
+    Brier = mean((actual - predicted)^2),
+    Log_Loss = -mean(
+      actual * log(p) +
+        (1 - actual) * log(1 - p)
+    ),
+    Mean_Predicted = mean(predicted),
+    Actual_Rate = mean(actual)
+  )
+}
+
+test_results <- bind_rows(
+  Baseline = evaluate_model(
+    hotels_test$is_canceled,
+    hotels_test$prob_baseline
+  ),
+  Basic = evaluate_model(
+    hotels_test$is_canceled,
+    hotels_test$prob_basic
+  ),
+  Final = evaluate_model(
+    hotels_test$is_canceled,
+    hotels_test$prob_final
+  ),
+  .id = "model"
+)
+
+test_results
+
+roc_basic <- roc(
+  hotels_test$is_canceled,
+  hotels_test$prob_basic,
+  levels = c(0, 1),
+  direction = "<",
+  quiet = TRUE
+)
+
+roc_final <- roc(
+  hotels_test$is_canceled,
+  hotels_test$prob_final,
+  levels = c(0, 1),
+  direction = "<",
+  quiet = TRUE
+)
+
+roc_plot <- ggroc(
+  list(Basic = roc_basic, Final = roc_final),
+  legacy.axes = TRUE
+) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "ROC Curves on Testing Data",
+    x = "False Positive Rate",
+    y = "True Positive Rate",
+    color = "Model"
+  ) +
+  theme_minimal()
+
+hotels_test <- hotels_test |>
+  mutate(
+    predicted_class = as.integer(prob_final >= 0.5)
+  )
+
+table(
+  Actual = hotels_test$is_canceled,
+  Predicted = hotels_test$predicted_class
+)
+
+hotels_test |>
+  summarise(
+    TP = sum(is_canceled == 1 & predicted_class == 1),
+    TN = sum(is_canceled == 0 & predicted_class == 0),
+    FP = sum(is_canceled == 0 & predicted_class == 1),
+    FN = sum(is_canceled == 1 & predicted_class == 0)
+  ) |>
+  mutate(
+    Accuracy = (TP + TN) / (TP + TN + FP + FN),
+    Sensitivity = TP / (TP + FN),
+    Specificity = TN / (TN + FP),
+    Precision = TP / (TP + FP),
+    F1 = 2 * TP / (2 * TP + FP + FN),
+    Balanced_Accuracy = (Sensitivity + Specificity) / 2
+  )
+
+calibration <- hotels_test |>
+  mutate(risk_group = ntile(prob_final, 10)) |>
+  group_by(risk_group) |>
+  summarise(
+    n = n(),
+    predicted = mean(prob_final),
+    observed = mean(is_canceled),
+    .groups = "drop"
+  )
+
+calibration
+
+cal_plot <- ggplot(calibration, aes(predicted, observed)) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed"
+  ) +
+  geom_point(color = "steelblue", size = 3) +
+  geom_line(color = "steelblue") +
+  scale_x_continuous(labels = scales::percent) +
+  scale_y_continuous(labels = scales::percent) +
+  coord_equal(xlim = c(0, 1), ylim = c(0, 1)) +
+  labs(
+    title = "Model Calibration on Testing Data",
+    x = "Mean Predicted Cancellation Probability",
+    y = "Observed Cancellation Rate"
+  ) +
+  theme_minimal()
+
+thresholds <- c(0.10, 0.25, 0.50)
+
+threshold_results <- purrr::map_dfr(
+  thresholds,
+  function(t) {
+
+    actual <- hotels_test$is_canceled
+    predicted <- as.integer(hotels_test$prob_final >= t)
+
+    TP <- sum(actual == 1 & predicted == 1)
+    TN <- sum(actual == 0 & predicted == 0)
+    FP <- sum(actual == 0 & predicted == 1)
+    FN <- sum(actual == 1 & predicted == 0)
+
+    tibble(
+      threshold = t,
+      TP = TP,
+      TN = TN,
+      FP = FP,
+      FN = FN,
+      flagged_rate = mean(predicted),
+      sensitivity = TP / (TP + FN),
+      specificity = TN / (TN + FP),
+      precision = TP / (TP + FP),
+      total_cost = 10 * FP + 30 * FN,
+      cost_per_booking = total_cost / length(actual)
+    )
+  }
+)
+
+threshold_results
+
+business_baselines <- tibble(
+  strategy = c("Flag none", "Flag all"),
+  total_cost = c(
+    30 * sum(hotels_test$is_canceled == 1),
+    10 * sum(hotels_test$is_canceled == 0)
+  )
+) |>
+  mutate(
+    cost_per_booking = total_cost / nrow(hotels_test)
+  )
+
+business_baselines
+
+```
+
+## Executive summary
+
+Hotels can reduce uncertainty about room availability by identifying reservations likely to cancel. Using historical bookings from two Portuguese hotels, a logistic regression model distinguished canceled from kept reservations substantially better than a simple baseline. Longer booking lead times, previous cancellations and booking market segment were particularly informative. Under illustrative costs of $10 for an unnecessary flag and $30 for a missed cancellation, targeting bookings with predicted risk of at least 25% reduced estimated decision costs by 35.7% relative to flagging every booking.
+
+## Task and data
+
+The objective is to estimate the probability of cancellation at initial booking, supporting targeted confirmation and inventory planning. The Hotel Booking Demand dataset (Antonio et al., 2019) contains 119,390 bookings and 32 variables from a city and resort hotel in Portugal, with arrivals from July 2015 through August 2017. Each row represents a booking; the binary outcome is `is_canceled` (1 = canceled, 0 = kept).
+
+We excluded 184 records with missing children counts or no guests, leaving 119,206 bookings (37.07% canceled). Outcome-encoding reservation status fields, assigned room type, booking changes and waiting-list duration were removed. Price, deposit and special-request variables were not modeled because their availability at initial booking was not established. We constructed total guests, total nights, prior cancellation, company association, season and domestic/international/unknown country groups, among other exploratory features. Missing company and agent identifiers were represented as absence of a recorded identifier.
+
+Identical cleaned records were kept together in a reproducible random 80/20 group split (seed 543); without booking identifiers, deleting them could remove genuine reservations. Model development used training data only. The test partition was reserved for final evaluation.
+
+```{r split-table}
+knitr::kable(tibble(Partition=c("Training","Testing"), Bookings=c(nrow(hotels_train),nrow(hotels_test)), Canceled=c(sum(hotels_train$is_canceled),sum(hotels_test$is_canceled)), Rate=scales::percent(c(mean(hotels_train$is_canceled),mean(hotels_test$is_canceled)),accuracy=.01)), caption="Table 1. Data partitions.")
+```
+
+<div class="page-break"></div>
+
+## Exploratory analysis
+
+Cancellation rates increased from 9.57% for bookings made 0–7 days ahead to 69.08% for bookings made more than 365 days ahead. Canceled bookings had median lead time 118 days versus 46 days for kept bookings. The grouped pattern motivated investigation of a nonlinear logit effect.
+
+```{r lead-figure, fig.width=7, fig.height=2.5, out.width="92%"}
+lead_plot + labs(title=NULL) + theme_minimal(base_size=11)
+```
+
+Pearson chi-square tests assessed marginal associations with cancellation; Cramér's V measured association strength. All five tests had p < 0.001 and minimum expected counts above five. Country group had the largest V (0.337), followed by market segment (0.276) and prior cancellation (0.265). These tests assume independent bookings; repeated or related reservations may weaken that assumption.
+
+```{r association-table}
+knitr::kable(tibble(Comparison=c("City / resort","Domestic / international","Groups / direct","Prior cancellation / none","Repeated / non-repeated"), `Cancellation rates`=c("41.90% / 27.98%","56.87% / 23.78%","62.14% / 15.26%","91.10% / 34.18%","14.28% / 37.97%"), `Marginal OR (95% CI)`=c("1.86 (1.80–1.91)","4.23 (4.11–4.35)","9.12 (8.56–9.71)","19.71 (17.88–21.72)","0.27 (0.25–0.30)")),caption="Table 2. Selected unadjusted associations (training data).")
+```
+
+Predictor redundancy was assessed using cross-tabulations: 44,882 of 45,130 online travel agency bookings used the TA/TO distribution channel. Distribution channel was omitted because of this overlap with market segment. Stratified cancellation rates also suggested interactions between hotel and country group, and between prior cancellation and repeated guest status.
+
+<div class="page-break"></div>
+
+## Statistical methods and model selection
+
+Binary logistic regression models estimated log-odds of cancellation using maximum likelihood. We compared an intercept-only baseline, a basic six-predictor model, an expanded additive model, a natural cubic spline model (four degrees of freedom for lead time), and a model with both interactions. Likelihood ratio tests assessed nested improvements; AIC and BIC assessed fit relative to complexity. BIC was chosen to favor a parsimonious final specification before testing.
+
+```{r model-table}
+knitr::kable(model_comparison |> select(model,parameters,deviance,AIC,BIC) |> arrange(parameters), digits=1, col.names=c("Model","Parameters","Deviance","AIC","BIC"),caption="Table 3. Training model comparison.")
+```
+
+The spline reduced deviance by 2,854.6 relative to linear lead time (3 df, p < 0.001). Adding the two interactions reduced deviance by another 61.1 (3 df, p < 0.001). Removing agent association, children and reserved room type increased deviance by 65.73 (10 df, p < 0.001), but improved BIC by 48.98 while eliminating ten parameters (23.3%). We therefore selected the reduced 33-parameter model. All candidate models converged. The final model retains hotel, country, market segment, prior cancellation, repeated guest, total nights, total guests, company association, arrival season, meal, customer type, previous non-canceled bookings, the lead-time spline and both interactions.
+
+### Adjusted associations
+
+```{r adjusted-table}
+knitr::kable(tibble(Comparison=c("Groups vs. direct market segment","Online agency vs. direct","Company association vs. none","Each additional previous kept booking"), `Adjusted OR`=c(5.48,3.43,.49,.74), `95% Wald CI`=c("5.01–5.99","3.20–3.67","0.43–0.57","0.71–0.77")),caption="Table 4. Selected adjusted odds ratios, holding other predictors fixed.")
+```
+
+Domestic versus international odds ratios were 7.02 at the resort and 8.40 at the city hotel. Prior cancellation versus none had adjusted odds ratios of 119.42 among non-repeated guests and 39.88 among repeated guests. These large conditional associations require caution about history availability and data dependence. Individual spline coefficients are not per-day odds ratios. Associations are predictive, not causal.
+
+<div class="page-break"></div>
+
+## Held-out predictive performance
+
+We assessed discrimination using ROC AUC and probability accuracy using Brier score and log loss. Calibration was examined using ten approximately equal-sized risk groups. The moderate class imbalance was addressed through probability-based metrics, sensitivity, specificity, balanced accuracy and cost-based threshold adjustment rather than resampling.
+
+```{r performance-table}
+knitr::kable(test_results |> select(model,AUC,Brier,Log_Loss,Mean_Predicted),digits=4,col.names=c("Model","AUC","Brier","Log loss","Mean risk"),caption="Table 5. Held-out performance (observed cancellation rate 0.3649).")
+```
+
+The final AUC of 0.836 exceeds the basic model by 0.0403. Brier score and log loss improved by 34.0% and 29.4% relative to the baseline. Mean predicted risk (36.78%) was close to observed risk (36.49%). The largest absolute calibration gap across deciles was 4.44 percentage points.
+
+```{r performance-figures, fig.width=3.55, fig.height=2.65, out.width="48%", fig.show='hold'}
+roc_plot + labs(title="ROC curves",x="False positive rate",y="True positive rate") + theme_minimal(base_size=9) + theme(legend.position="bottom")
+cal_plot + labs(title="Calibration",x="Mean predicted risk",y="Observed rate") + theme_minimal(base_size=9)
+```
+
+At threshold 0.50, the final model correctly classified 18,048 of 23,375 bookings (77.21% accuracy versus 63.51% for predicting no cancellations). It identified 4,637 cancellations, missed 3,892, and incorrectly flagged 1,435 kept bookings; 13,411 kept bookings were correctly classified. Sensitivity was 54.37%, specificity 90.33%, precision 76.37%, and balanced accuracy 72.35%. The relatively low sensitivity motivates a lower threshold when missed cancellations are more costly than false alarms.
+
+<div class="page-break"></div>
+
+## Business recommendations and conclusion
+
+Assume an unnecessary flag costs $10 and a missed cancellation costs $30, with zero incremental loss assigned to correct decisions. For calibrated risk $p$, flagging has expected loss \(10(1-p)\) and not flagging has loss \(30p\). Thus the cost-based threshold is \(10/(10+30)=0.25\). The costs are illustrative, not observed hotel expenses. Thresholds 0.10 and 0.50 provide comparison scenarios under the same cost assumptions; the 0.25 threshold was derived before evaluating these costs on test data.
+
+```{r business-table}
+bt <- bind_rows(threshold_results |> transmute(Strategy=paste0("Threshold ",sprintf("%.2f",threshold)), Flagged=scales::percent(flagged_rate,accuracy=.1), Sensitivity=scales::percent(sensitivity,accuracy=.1), Cost=total_cost, Per_booking=cost_per_booking), business_baselines |> transmute(Strategy=strategy, Flagged=c("0%","100%"), Sensitivity=c("0%","100%"),Cost=total_cost,Per_booking=cost_per_booking))
+knitr::kable(bt |> mutate(Cost=scales::dollar(Cost,accuracy=1),Per_booking=scales::dollar(Per_booking,accuracy=.01)),col.names=c("Strategy","Flagged","Sensitivity","Total cost","Cost/booking"),caption="Table 6. Illustrative decision costs on the test set.")
+```
+
+At 0.25, the model identifies 7,336 of 8,529 cancellations (86.01%) and flags 13,306 bookings (56.92%). Estimated loss is $95,490, or $4.09 per booking, compared with $148,460 for flagging all bookings: a reduction of $52,970 (35.68%). Compared with 0.50, it identifies 2,699 additional cancellations at the expense of 4,535 additional false positives.
+
+**Recommendations.** Pilot targeted booking confirmations at the 25% threshold if the assumed costs are reasonable; measure staff capacity and actual intervention costs before deployment. Prioritize inventory monitoring for long-lead bookings and group-market reservations, whose observed cancellation rates were elevated. Use predicted probabilities to inform planning rather than automatically canceling or penalizing bookings. Monitor calibration and update the threshold as actual costs and booking patterns change.
+
+**Limitations.** The data represent two hotels in 2015–2017, and the random grouped split does not establish future-period or external validity. Related reservations may remain dependent. The city-hotel/unknown-country interaction relies on only 16 training bookings and has a wide confidence interval. Customer history and other retained fields must be verified as available at initial booking; otherwise the model must be revised before deployment. The cost analysis does not establish intervention effectiveness or actual savings. A prospective pilot and temporal validation are needed before operational use.
+
+**Conclusion.** The reduced logistic model provides useful discrimination and reasonably calibrated risk estimates on held-out bookings. Its main practical value is supporting risk-based planning and decisions under explicit cost assumptions.
+
+**Data source:** Antonio, N., de Almeida, A., & Nunes, L. (2019). Hotel booking demand datasets. *Data in Brief, 22*, 41–49. [TidyTuesday data](https://github.com/rfordatascience/tidytuesday/tree/master/data/2020/2020-02-11).
