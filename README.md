@@ -1,21 +1,32 @@
 # Predicting Hotel Booking Cancellations
 
-## Executive summary
+## Executive Summary
 
-Hotels can reduce uncertainty about room availability by identifying reservations likely to cancel. Using historical bookings from two Portuguese hotels, this project developed a model that distinguished canceled from kept reservations substantially better than a simple baseline. Longer booking lead times, previous cancellations and booking market segment were particularly informative. Under illustrative decision costs, targeting bookings with at least 25% predicted cancellation risk reduced estimated costs by 35.7% compared with flagging every booking.
+Hotels face uncertainty when reservations are canceled, making staffing, room availability and revenue planning more difficult. Using 119,206 historical bookings from two Portuguese hotels, this project developed a model to estimate cancellation risk and identified booking lead time, previous cancellations and booking market segment as informative factors. On held-out data, flagging reservations with at least a 25% predicted cancellation risk identified 86% of actual cancellations. Under illustrative decision costs, this approach reduced estimated costs by 35.7% compared with flagging every reservation, suggesting a potential benefit for targeted booking confirmations and inventory planning.
 
-## Full report
+## Full Report
 
-[View the rendered HTML report](Final STAT 796 Grad Project.html) (download and open in a browser if GitHub displays the HTML source).
+[View the full HTML report](./Final-STAT-796-Grad-Project.html)
 
-## Reproduce the analysis
+If GitHub displays the HTML source instead of the rendered report, download the HTML file and open it in a web browser.
 
-Open `Hotel_Cancellation_Analysis.Rmd` in RStudio and knit to HTML. The report retrieves the public dataset directly; an internet connection is required. Install dependencies once in the R console if needed:
+## Reproduce the Analysis
 
-```r
-install.packages(c("tidyverse", "pROC", "rmarkdown", "knitr"))
-```
+1. Download or clone this repository.
+2. Open [Hotel_Cancellation_Analysis.Rmd](./Hotel_Cancellation_Analysis.Rmd) in RStudio.
+3. Install the required R packages if needed:
 
-## Data
+   ```r
+   install.packages(c("tidyverse", "pROC", "rmarkdown", "knitr"))
+   ```
 
-Antonio, N., de Almeida, A., & Nunes, L. (2019). Hotel booking demand datasets. *Data in Brief, 22*, 41–49. [Public dataset](https://github.com/rfordatascience/tidytuesday/tree/master/data/2020/2020-02-11).
+4. Select **Knit to HTML**. The R Markdown file retrieves the public dataset directly, so an internet connection is required.
+
+## Data Source
+
+Antonio, N., de Almeida, A., & Nunes, L. (2019). Hotel booking demand datasets. *Data in Brief, 22*, 41–49.
+
+[Public dataset (TidyTuesday)](https://github.com/rfordatascience/tidytuesday/tree/master/data/2020/2020-02-11)
+
+---
+Graduate Project | STAT 796 — Categorical Data Analysis
