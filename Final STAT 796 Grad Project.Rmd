@@ -627,11 +627,11 @@ business_baselines
 
 ```
 
-## Executive summary
+## Executive Summary
 
 Hotels can reduce uncertainty about room availability by identifying reservations likely to cancel. Using historical bookings from two Portuguese hotels, a logistic regression model distinguished canceled from kept reservations substantially better than a simple baseline. Longer booking lead times, previous cancellations and booking market segment were particularly informative. Under illustrative costs of $10 for an unnecessary flag and $30 for a missed cancellation, targeting bookings with predicted risk of at least 25% reduced estimated decision costs by 35.7% relative to flagging every booking.
 
-## Task and data
+## Task and Data
 
 The objective is to estimate the probability of cancellation at initial booking, supporting targeted confirmation and inventory planning. The Hotel Booking Demand dataset (Antonio et al., 2019) contains 119,390 bookings and 32 variables from a city and resort hotel in Portugal, with arrivals from July 2015 through August 2017. Each row represents a booking; the binary outcome is `is_canceled` (1 = canceled, 0 = kept).
 
@@ -645,7 +645,7 @@ knitr::kable(tibble(Partition=c("Training","Testing"), Bookings=c(nrow(hotels_tr
 
 <div class="page-break"></div>
 
-## Exploratory analysis
+## Exploratory Analysis
 
 Cancellation rates increased from 9.57% for bookings made 0–7 days ahead to 69.08% for bookings made more than 365 days ahead. Canceled bookings had median lead time 118 days versus 46 days for kept bookings. The grouped pattern motivated investigation of a nonlinear logit effect.
 
@@ -663,7 +663,7 @@ Predictor redundancy was assessed using cross-tabulations: 44,882 of 45,130 onli
 
 <div class="page-break"></div>
 
-## Statistical methods and model selection
+## Statistical Methods and Model Selection
 
 Binary logistic regression models estimated log-odds of cancellation using maximum likelihood. We compared an intercept-only baseline, a basic six-predictor model, an expanded additive model, a natural cubic spline model (four degrees of freedom for lead time), and a model with both interactions. Likelihood ratio tests assessed nested improvements; AIC and BIC assessed fit relative to complexity. BIC was chosen to favor a parsimonious final specification before testing.
 
@@ -673,7 +673,7 @@ knitr::kable(model_comparison |> select(model,parameters,deviance,AIC,BIC) |> ar
 
 The spline reduced deviance by 2,854.6 relative to linear lead time (3 df, p < 0.001). Adding the two interactions reduced deviance by another 61.1 (3 df, p < 0.001). Removing agent association, children and reserved room type increased deviance by 65.73 (10 df, p < 0.001), but improved BIC by 48.98 while eliminating ten parameters (23.3%). We therefore selected the reduced 33-parameter model. All candidate models converged. The final model retains hotel, country, market segment, prior cancellation, repeated guest, total nights, total guests, company association, arrival season, meal, customer type, previous non-canceled bookings, the lead-time spline and both interactions.
 
-### Adjusted associations
+### Adjusted Associations
 
 ```{r adjusted-table}
 knitr::kable(tibble(Comparison=c("Groups vs. direct market segment","Online agency vs. direct","Company association vs. none","Each additional previous kept booking"), `Adjusted OR`=c(5.48,3.43,.49,.74), `95% Wald CI`=c("5.01–5.99","3.20–3.67","0.43–0.57","0.71–0.77")),caption="Table 4. Selected adjusted odds ratios, holding other predictors fixed.")
@@ -683,7 +683,7 @@ Domestic versus international odds ratios were 7.02 at the resort and 8.40 at th
 
 <div class="page-break"></div>
 
-## Held-out predictive performance
+## Held-out Predictive Performance
 
 We assessed discrimination using ROC AUC and probability accuracy using Brier score and log loss. Calibration was examined using ten approximately equal-sized risk groups. The moderate class imbalance was addressed through probability-based metrics, sensitivity, specificity, balanced accuracy and cost-based threshold adjustment rather than resampling.
 
@@ -702,7 +702,7 @@ At threshold 0.50, the final model correctly classified 18,048 of 23,375 booking
 
 <div class="page-break"></div>
 
-## Business recommendations and conclusion
+## Business Recommendations and Conclusion
 
 Assume an unnecessary flag costs $10 and a missed cancellation costs $30, with zero incremental loss assigned to correct decisions. For calibrated risk $p$, flagging has expected loss \(10(1-p)\) and not flagging has loss \(30p\). Thus the cost-based threshold is \(10/(10+30)=0.25\). The costs are illustrative, not observed hotel expenses. Thresholds 0.10 and 0.50 provide comparison scenarios under the same cost assumptions; the 0.25 threshold was derived before evaluating these costs on test data.
 
@@ -719,4 +719,4 @@ At 0.25, the model identifies 7,336 of 8,529 cancellations (86.01%) and flags 13
 
 **Conclusion.** The reduced logistic model provides useful discrimination and reasonably calibrated risk estimates on held-out bookings. Its main practical value is supporting risk-based planning and decisions under explicit cost assumptions.
 
-**Data source:** Antonio, N., de Almeida, A., & Nunes, L. (2019). Hotel booking demand datasets. *Data in Brief, 22*, 41–49. [TidyTuesday data](https://github.com/rfordatascience/tidytuesday/tree/master/data/2020/2020-02-11).
+**Data Source:** Antonio, N., de Almeida, A., & Nunes, L. (2019). Hotel booking demand datasets. *Data in Brief, 22*, 41–49. [TidyTuesday data](https://github.com/rfordatascience/tidytuesday/tree/master/data/2020/2020-02-11).
